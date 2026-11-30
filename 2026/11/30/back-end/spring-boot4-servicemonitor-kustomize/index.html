@@ -1,0 +1,619 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录 | Damingerdai's Blog</title><meta name="author" content="Arthur Ming"><meta name="copyright" content="Arthur Ming"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d0d0d"><meta name="description" content="在 Kubernetes 集群中为 Spring Boot 微服务接入 Prometheus 监控，核心链路并不复杂，但真正落地时往往卡在几个细节上：Operator 的选择器规则、Service 端口与协议匹配、Actuator 端点暴露，以及如何把监控资源优雅地收编进 Kustomize 发布流水线。 这次结合 hoteler-api（Spring Boot 4 + Micrometer）在">
+<meta property="og:type" content="article">
+<meta property="og:title" content="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录">
+<meta property="og:url" content="http://blog.damingerdai.com/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/index.html">
+<meta property="og:site_name" content="Damingerdai&#39;s Blog">
+<meta property="og:description" content="在 Kubernetes 集群中为 Spring Boot 微服务接入 Prometheus 监控，核心链路并不复杂，但真正落地时往往卡在几个细节上：Operator 的选择器规则、Service 端口与协议匹配、Actuator 端点暴露，以及如何把监控资源优雅地收编进 Kustomize 发布流水线。 这次结合 hoteler-api（Spring Boot 4 + Micrometer）在">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg">
+<meta property="article:published_time" content="2026-11-30T15:03:00.000Z">
+<meta property="article:modified_time" content="2026-11-30T14:23:17.266Z">
+<meta property="article:author" content="Arthur Ming">
+<meta property="article:tag" content="Kubernetes">
+<meta property="article:tag" content="Prometheus">
+<meta property="article:tag" content="Spring Boot">
+<meta property="article:tag" content="Kustomize">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录",
+  "url": "http://blog.damingerdai.com/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/",
+  "image": "https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg",
+  "datePublished": "2026-11-30T15:03:00.000Z",
+  "dateModified": "2026-11-30T14:23:17.266Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Arthur Ming",
+      "url": "http://blog.damingerdai.com"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/avatar.png"><link rel="canonical" href="http://blog.damingerdai.com/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const start = 6
+              const end = 18
+              const isNight =
+                start < end
+                    ? hour < start || hour >= end
+                    : hour >= start || hour < end
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', e => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/styles.css"><meta name="generator" content="Hexo 7.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">115</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">196</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">13</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 其他</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/others/learning"><i class="fa-fw fas fa-graduation-cap"></i><span> 学习课程</span></a></li><li><a class="site-page child" href="/others/link/"><i class="fa-fw fas fa-link"></i><span> 链接</span></a></li><li><a class="site-page child" href="/others/interview/"><i class="fa-fw fas fa-glide"></i><span> 面试</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">Damingerdai's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 其他</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/others/learning"><i class="fa-fw fas fa-graduation-cap"></i><span> 学习课程</span></a></li><li><a class="site-page child" href="/others/link/"><i class="fa-fw fas fa-link"></i><span> 链接</span></a></li><li><a class="site-page child" href="/others/interview/"><i class="fa-fw fas fa-glide"></i><span> 面试</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-11-30T15:03:00.000Z" title="发表于 2026-11-30 23:03:00">2026-11-30</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-11-30T14:23:17.266Z" title="更新于 2026-11-30 22:23:17">2026-11-30</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF/">后端</a><i class="fas fa-angle-right post-meta-separator"></i><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E5%90%8E%E7%AB%AF/%E8%BF%90%E7%BB%B4%E4%B8%8E%E7%9B%91%E6%8E%A7/">运维与监控</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p>在 Kubernetes 集群中为 Spring Boot 微服务接入 Prometheus 监控，核心链路并不复杂，但真正落地时往往卡在几个细节上：<strong>Operator 的选择器规则、Service 端口与协议匹配、Actuator 端点暴露，以及如何把监控资源优雅地收编进 Kustomize 发布流水线</strong>。</p>
+<p>这次结合 <code>hoteler-api</code>（Spring Boot 4 + Micrometer）在 <code>hoteler-dev-namespace</code> 的部署实践，把完整配置与踩坑经验整理下来。</p>
+<span id="more"></span>
+
+<h2 id="一、-整体思路与关键配置"><a href="#一、-整体思路与关键配置" class="headerlink" title="一、 整体思路与关键配置"></a>一、 整体思路与关键配置</h2><p>集群中已通过 <a href="/2026/01/25/software/setup-kite-with-prometheus-on-k3s/"><code>kube-prometheus-stack</code> 部署了 Prometheus Operator 与 Grafana</a>，因此最自然的接入方式是声明 <code>ServiceMonitor</code>，让 Operator 自动生成抓取配置，再通过 <code>kustomization.yaml</code> 将其纳入环境编排，同时把 <code>application.yml</code> 变更和镜像版本一并管理。</p>
+<h3 id="1-声明-ServiceMonitor（servicemonitor-yaml）"><a href="#1-声明-ServiceMonitor（servicemonitor-yaml）" class="headerlink" title="1. 声明 ServiceMonitor（servicemonitor.yaml）"></a>1. 声明 <code>ServiceMonitor</code>（<code>servicemonitor.yaml</code>）</h3><figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">apiVersion:</span> <span class="string">monitoring.coreos.com/v1</span></span><br><span class="line"><span class="attr">kind:</span> <span class="string">ServiceMonitor</span></span><br><span class="line"><span class="attr">metadata:</span></span><br><span class="line">  <span class="attr">name:</span> <span class="string">hoteler-api</span></span><br><span class="line">  <span class="attr">labels:</span></span><br><span class="line">    <span class="attr">release:</span> <span class="string">prometheus</span></span><br><span class="line"><span class="attr">spec:</span></span><br><span class="line">  <span class="attr">selector:</span></span><br><span class="line">    <span class="attr">matchLabels:</span></span><br><span class="line">      <span class="attr">app:</span> <span class="string">hoteler-api</span></span><br><span class="line">  <span class="attr">namespaceSelector:</span></span><br><span class="line">    <span class="attr">matchNames:</span></span><br><span class="line">      <span class="bullet">-</span> <span class="string">hoteler-dev-namespace</span></span><br><span class="line">  <span class="attr">endpoints:</span></span><br><span class="line">    <span class="bullet">-</span> <span class="attr">port:</span> <span class="string">http</span></span><br><span class="line">      <span class="attr">path:</span> <span class="string">/actuator/prometheus</span></span><br><span class="line">      <span class="attr">interval:</span> <span class="string">15s</span></span><br><span class="line">      <span class="attr">scheme:</span> <span class="string">http</span></span><br></pre></td></tr></table></figure>
+
+<h3 id="2-纳入-Kustomize-环境清单（kustomization-yaml）"><a href="#2-纳入-Kustomize-环境清单（kustomization-yaml）" class="headerlink" title="2. 纳入 Kustomize 环境清单（kustomization.yaml）"></a>2. 纳入 Kustomize 环境清单（<code>kustomization.yaml</code>）</h3><figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">apiVersion:</span> <span class="string">kustomize.config.k8s.io/v1beta1</span></span><br><span class="line"><span class="attr">kind:</span> <span class="string">Kustomization</span></span><br><span class="line"></span><br><span class="line"><span class="attr">namespace:</span> <span class="string">hoteler-dev-namespace</span></span><br><span class="line"></span><br><span class="line"><span class="attr">resources:</span></span><br><span class="line">  <span class="bullet">-</span> <span class="string">../../base</span></span><br><span class="line">  <span class="bullet">-</span> <span class="string">certificate.yaml</span></span><br><span class="line">  <span class="bullet">-</span> <span class="string">ingress.yaml</span></span><br><span class="line">  <span class="bullet">-</span> <span class="string">middleware.yaml</span></span><br><span class="line">  <span class="bullet">-</span> <span class="string">namespace.yaml</span></span><br><span class="line">  <span class="bullet">-</span> <span class="string">servicemonitor.yaml</span></span><br><span class="line"></span><br><span class="line"><span class="attr">patches:</span></span><br><span class="line">  <span class="bullet">-</span> <span class="attr">path:</span> <span class="string">disable-hpa.yaml</span></span><br><span class="line"></span><br><span class="line"><span class="attr">configMapGenerator:</span></span><br><span class="line">  <span class="bullet">-</span> <span class="attr">name:</span> <span class="string">hoteler-api-config</span></span><br><span class="line">    <span class="attr">behavior:</span> <span class="string">replace</span></span><br><span class="line">    <span class="attr">files:</span></span><br><span class="line">      <span class="bullet">-</span> <span class="string">application.yml</span></span><br><span class="line"></span><br><span class="line"><span class="attr">images:</span></span><br><span class="line">  <span class="bullet">-</span> <span class="attr">name:</span> <span class="string">ghcr.io/damingerdai/hoteler</span></span><br><span class="line">    <span class="attr">newName:</span> <span class="number">192.168</span><span class="number">.31</span><span class="number">.220</span><span class="string">:5000/damingerdai/hoteler-api</span> <span class="comment"># ghcr.io/damingerdai/hoteler:v0.0.7</span></span><br><span class="line">    <span class="attr">newTag:</span> <span class="string">6e6ea27</span></span><br><span class="line">  <span class="bullet">-</span> <span class="attr">name:</span> <span class="string">ghcr.io/damingerdai/hoteler-web</span></span><br><span class="line">    <span class="attr">newName:</span> <span class="number">192.168</span><span class="number">.31</span><span class="number">.220</span><span class="string">:5000/damingerdai/hoteler-web</span> <span class="comment"># ghcr.io/damingerdai/hoteler-web:v0.0.7</span></span><br><span class="line">    <span class="attr">newTag:</span> <span class="string">e156934</span></span><br></pre></td></tr></table></figure>
+
+<h2 id="二、-实战中的四个关键细节"><a href="#二、-实战中的四个关键细节" class="headerlink" title="二、 实战中的四个关键细节"></a>二、 实战中的四个关键细节</h2><ul>
+<li><strong>匹配 Prometheus 实例的 <code>serviceMonitorSelector</code></strong><br><code>kube-prometheus-stack</code> 默认要求 <code>ServiceMonitor</code> 带有 <code>release: prometheus</code> 标签（可通过核对 Prometheus CR 的 <code>spec.serviceMonitorSelector</code> 确认）。漏掉这个标签，Operator 不会将其纳入抓取目标。</li>
+<li><strong>端口名与非 TLS 协议（<code>8443</code> + <code>scheme: http</code>）</strong><br><code>ServiceMonitor</code> 中的 <code>endpoints[].port</code> 对应的是 <code>Service</code> 定义的端口名称（如 <code>http</code>），而不是端口号。由于 <code>hoteler-api</code> 的 <code>8443</code> 端口实际走的是 HTTP 明文而非 TLS，显式写明 <code>scheme: http</code> 可以避免协议误判。</li>
+<li><strong>Spring Boot Actuator 路径与配置联动</strong><br>项目引入了 <code>spring-boot-starter-actuator</code> 和 <code>micrometer-registry-prometheus</code> 后，必须确保 <code>application.yml</code> 中已暴露 <code>prometheus</code> 端点，且路径为 <code>/actuator/prometheus</code>。将 <code>application.yml</code> 放进 <code>configMapGenerator</code>（<code>behavior: replace</code>）后，配置更新可以随部署同步生效。</li>
+<li><strong>Grafana 面板选型与变量对齐</strong><br>早期的 JVM 面板模板对新版本 Spring Boot 的适配度有限，针对 Spring Boot 4 可以优先选用更贴合新指标与 Operator 标签体系的看板（如 <code>22108</code> 侧重 JVM&#x2F;监控体系，<code>25697</code> 侧重 HTTP 请求延迟与错误率），导入后根据实际标签（如 <code>job</code>、<code>namespace</code>、<code>pod</code>）核对变量与查询语句即可出图。</li>
+</ul>
+<h2 id="三、-部署与验证清单"><a href="#三、-部署与验证清单" class="headerlink" title="三、 部署与验证清单"></a>三、 部署与验证清单</h2><ol>
+<li><strong>校验渲染结果</strong>：在提交或应用前，先用 <code>kubectl kustomize</code> 检查生成的资源是否包含 <code>ServiceMonitor</code>、更新后的 <code>ConfigMap</code> 以及替换后的镜像标签。</li>
+<li><strong>确认 Target 状态</strong>：应用生效后，在 Prometheus 的 <strong>Status -&gt; Targets</strong> 中确认 <code>hoteler-api</code> 对应抓取任务状态为 <strong>UP</strong>。</li>
+<li><strong>验证 Grafana 出图</strong>：切换至对应的 JVM &#x2F; HTTP 监控面板，确认指标曲线正常刷新且无 <code>No data</code> 或查询报错。</li>
+</ol>
+<p>这次改动把**应用配置（Actuator 暴露）、采集规则（<code>ServiceMonitor</code>）、发布编排（<code>kustomization.yaml</code>）**串成了一个闭环，后续再接新服务或调整抓取频率时，直接复用这套结构会顺畅很多。</p>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="http://blog.damingerdai.com">Arthur Ming</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="http://blog.damingerdai.com/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/">http://blog.damingerdai.com/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="http://blog.damingerdai.com" target="_blank">Damingerdai's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Kubernetes/">Kubernetes</a><a class="post-meta__tags" href="/tags/Prometheus/">Prometheus</a><a class="post-meta__tags" href="/tags/Spring-Boot/">Spring Boot</a><a class="post-meta__tags" href="/tags/Kustomize/">Kustomize</a></div><div class="post-share"><div class="social-share" data-image="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战</div></div><div class="info-2"><div class="info-item-1">传统密码登录存在密码复用、凭证泄露和钓鱼攻击等问题。Passkey 则让我们通过指纹、面容识别或设备 PIN 完成登录，而不需要向服务器提交密码。 这篇文章分成两部分：先理解 WebAuthn 是什么、为什么安全，再结合我在 Batcher 项目中的实现，介绍 Angular + Spring Boot 如何完成 Passkey 注册和登录。 第一部分：WebAuthn 理论1. WebAuthn 是什么？WebAuthn（Web Authentication）是 W3C 制定的 Web 身份认证标准，也是 FIDO2 体系的一部分。它允许网站通过浏览器调用认证器（Authenticator），使用公钥密码学注册和验证身份。 认证器可以是 Mac 的 Touch ID、iPhone 的 Face ID、Windows Hello、硬件安全密钥，或支持 Passkey 的密码管理器。 传统密码认证依赖服务器验证用户提交的秘密；WebAuthn 则依赖认证器使用私钥签名，服务器使用此前登记的公钥验证签名。 12传统密码：用户输入密码 → 服务器验证密码WebAuthn：服务器发送挑战...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2026/08/28/software/internal-kubernetes-https-with-cert-manager-dns01/" title="使用 Traefik、cert-manager 和 DNS-01 为内网 Kubernetes 服务配置 HTTPS"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-28</div><div class="info-item-2">使用 Traefik、cert-manager 和 DNS-01 为内网 Kubernetes 服务配置 HTTPS</div></div><div class="info-2"><div class="info-item-1">使用 Traefik、cert-manager 和 DNS-01 为内网 Kubernetes 服务配置 HTTPS最近我给部署在内网 K3s 集群中的 Web 应用配置了一个浏览器可信的 HTTPS 入口。最终采用的方案是：  自有域名的内部子域名 + 本地 DNS 解析 + Traefik Ingress + cert-manager + Let’s Encrypt DNS-01  这套方案最大的优点是，服务本身不需要暴露到公网。Let’s Encrypt 只通过公网 DNS 的 TXT 记录验证域名所有权，签发完成后，用户仍然通过局域网 IP 访问服务。 本文记录完整的配置过程，并使用以下示例信息： 123456公网域名：example.com内部域名：health-master-dev.internal.example.comK3s 节点：192.168.31.215应用命名空间：health-master-dev-namespaceIngress Controller：TraefikDNS 服务商：Cloudflare  一、整体原理访问服务和签发证书走的是两条不同的链...</div></div></div></a><a class="pagination-related" href="/2026/07/21/software/fluxcd-gitea-http-bootstrap-solution/" title="内网 GitOps 实践：FluxCD 与 Gitea (HTTP) 集成与 初始化 指南"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-07-21</div><div class="info-item-2">内网 GitOps 实践：FluxCD 与 Gitea (HTTP) 集成与 初始化 指南</div></div><div class="info-2"><div class="info-item-1">FluxCD 在内网纯 HTTP 环境下与 Gitea 集成并完成初始化（Bootstrap）过程的技术总结  1. 环境背景与技术痛点 基础设施：部署于内网的 Gitea 实例（通过 HTTP 协议暴露服务，地址格式为 http://&lt;IP&gt;:&lt;PORT&gt;）。 网络限制：内网环境未配置 TLS&#x2F;SSL 证书，不支持 HTTPS 通信。 核心拦截点：   协议强校验：新版 Flux CLI 的 flux bootstrap gitea 在调用 Gitea API 时默认强制使用 HTTPS，抛出 http: server gave HTTP response to HTTPS client 错误。 Go-Git 明文传输保护：Flux 底层依赖的 Go-Git 库出于安全限制，禁止在未加密的明文 HTTP 链接中直接发送 Basic Auth 凭证（Token&#x2F;密码），抛出 basic auth cannot be sent over HTTP 错误。   2. 核心解决方案（参考 Discussion #4972）根据 FluxCD ...</div></div></div></a><a class="pagination-related" href="/2025/08/17/software/deploying-rancher-via-helm-in-rrivate-kubernetes-with-custom-domain-configuration/" title="在内网 Kubernetes 集群上使用 Helm 安装 Rancher 并支持域名访问"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2025-08-17</div><div class="info-item-2">在内网 Kubernetes 集群上使用 Helm 安装 Rancher 并支持域名访问</div></div><div class="info-2"><div class="info-item-1">前言本指南将帮助您在 192.168.31.222 的内网服务器上，使用 Helm 安装 Rancher，并通过域名 rancher.damingerdaiinternal.com 访问。   1. 前提条件✅ 已部署 Kubernetes 集群（单节点或多节点均可）✅ 已安装 kubectl 和 Helm 3✅ 已配置 DNS 或 Hosts 解析（确保 rancher.damingerdaiinternal.com 指向 192.168.31.222）✅ 服务器开放 80 和 443 端口   2. 安装 cert-manager（用于证书管理）Rancher 依赖 cert-manager 管理 TLS 证书。 2.1 安装 cert-manager CRD1kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.11.0/cert-manager.crds.yaml   2.2 添加 Helm 仓库并安装 cert-manager123456helm repo a...</div></div></div></a><a class="pagination-related" href="/2026/08/20/software/fluxcd-homelab-hoteler-gitops/" title="使用 FluxCD 构建 Homelab GitOps：从私有 Git 仓库到 Hoteler 自动部署"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-20</div><div class="info-item-2">使用 FluxCD 构建 Homelab GitOps：从私有 Git 仓库到 Hoteler 自动部署</div></div><div class="info-2"><div class="info-item-1">使用 FluxCD 构建 Homelab GitOps：从私有 Git 仓库到 Hoteler 自动部署最近我重新整理了自己的 Homelab 部署方式。 过去 Kubernetes 应用虽然已经使用 Kustomize管理，但本质上仍然需要人为执行部署操作。既然集群已经运行FluxCD，更合理的方式应该是：  Git 描述期望状态，FluxCD 负责让 Kubernetes 的实际状态持续向 Git中的状态收敛。  这次以 Hoteler 为例，将现有 Kustomize 部署配置接入FluxCD，并将应用源码、应用部署配置和集群配置拆分。 1. 仓库职责划分整个 GitOps 体系拆成三个部分： Application Repositoryhoteler 是应用源码仓库，负责： 12345Source CodeDockerfileTestsCIContainer Image  CI 最终产生类似： 1ghcr.io/damingerdai/hoteler:v0.0.5  这样的应用镜像。 应用仓库本身不直接操作 Kubernetes。 Application GitOps R...</div></div></div></a><a class="pagination-related" href="/2026/08/23/software/fluxcd-github-sops-age-gitops/" title="使用 FluxCD + GitHub + SOPS + age 构建完整 GitOps 部署流程"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-08-23</div><div class="info-item-2">使用 FluxCD + GitHub + SOPS + age 构建完整 GitOps 部署流程</div></div><div class="info-2"><div class="info-item-1">使用 FluxCD + GitHub + SOPS + age 构建完整 GitOps 部署流程最近我将自己的 Kubernetes 部署方式从手工 Helm 部署逐步迁移到了 FluxCD 管理的 GitOps 模式。 最终希望实现的目标是： 12345678910111213GitHub  │  ├── fleet-infra  │      └── 管理集群以及 FluxCD 配置  │  └── hoteler-deployment         └── 管理 Hoteler 的 Kubernetes manifests                  │                  ▼               FluxCD                  │                  ▼                 K3s  其中两个 GitHub Repository 都是 Private Repository。 同时，由于 FluxCD 访问 hoteler-deployment 需要 SSH Deploy Key，因此又引出了一个新的问...</div></div></div></a><a class="pagination-related" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" alt="cover"><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2026-11-09</div><div class="info-item-2">WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战</div></div><div class="info-2"><div class="info-item-1">传统密码登录存在密码复用、凭证泄露和钓鱼攻击等问题。Passkey 则让我们通过指纹、面容识别或设备 PIN 完成登录，而不需要向服务器提交密码。 这篇文章分成两部分：先理解 WebAuthn 是什么、为什么安全，再结合我在 Batcher 项目中的实现，介绍 Angular + Spring Boot 如何完成 Passkey 注册和登录。 第一部分：WebAuthn 理论1. WebAuthn 是什么？WebAuthn（Web Authentication）是 W3C 制定的 Web 身份认证标准，也是 FIDO2 体系的一部分。它允许网站通过浏览器调用认证器（Authenticator），使用公钥密码学注册和验证身份。 认证器可以是 Mac 的 Touch ID、iPhone 的 Face ID、Windows Hello、硬件安全密钥，或支持 Passkey 的密码管理器。 传统密码认证依赖服务器验证用户提交的秘密；WebAuthn 则依赖认证器使用私钥签名，服务器使用此前登记的公钥验证签名。 12传统密码：用户输入密码 → 服务器验证密码WebAuthn：服务器发送挑战...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">Arthur Ming</div><div class="author-info-description">大明二代的博客</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">115</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">196</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">13</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/damingerdai"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/damingerdai" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:mingguobin@live.com" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #4a7dbe;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">大家好，我是大明二代</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%80%E3%80%81-%E6%95%B4%E4%BD%93%E6%80%9D%E8%B7%AF%E4%B8%8E%E5%85%B3%E9%94%AE%E9%85%8D%E7%BD%AE"><span class="toc-number">1.</span> <span class="toc-text">一、 整体思路与关键配置</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#1-%E5%A3%B0%E6%98%8E-ServiceMonitor%EF%BC%88servicemonitor-yaml%EF%BC%89"><span class="toc-number">1.1.</span> <span class="toc-text">1. 声明 ServiceMonitor（servicemonitor.yaml）</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#2-%E7%BA%B3%E5%85%A5-Kustomize-%E7%8E%AF%E5%A2%83%E6%B8%85%E5%8D%95%EF%BC%88kustomization-yaml%EF%BC%89"><span class="toc-number">1.2.</span> <span class="toc-text">2. 纳入 Kustomize 环境清单（kustomization.yaml）</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BA%8C%E3%80%81-%E5%AE%9E%E6%88%98%E4%B8%AD%E7%9A%84%E5%9B%9B%E4%B8%AA%E5%85%B3%E9%94%AE%E7%BB%86%E8%8A%82"><span class="toc-number">2.</span> <span class="toc-text">二、 实战中的四个关键细节</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%B8%89%E3%80%81-%E9%83%A8%E7%BD%B2%E4%B8%8E%E9%AA%8C%E8%AF%81%E6%B8%85%E5%8D%95"><span class="toc-number">3.</span> <span class="toc-text">三、 部署与验证清单</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"/></a><div class="content"><a class="title" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录">从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录</a><time datetime="2026-11-30T15:03:00.000Z" title="发表于 2026-11-30 23:03:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"/></a><div class="content"><a class="title" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战">WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战</a><time datetime="2026-11-09T15:25:00.000Z" title="发表于 2026-11-09 23:25:00">2026-11-09</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/25/software/k3s-lightweight-observability-victoriametrics-loki-alloy/" title="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战"/></a><div class="content"><a class="title" href="/2026/10/25/software/k3s-lightweight-observability-victoriametrics-loki-alloy/" title="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战">4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战</a><time datetime="2026-10-25T16:00:00.000Z" title="发表于 2026-10-26 00:00:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/24/ai/mastra/mastra-multi-agent-writing-workflow/" title="从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战"/></a><div class="content"><a class="title" href="/2026/10/24/ai/mastra/mastra-multi-agent-writing-workflow/" title="从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战">从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战</a><time datetime="2026-10-24T09:11:00.000Z" title="发表于 2026-10-24 17:11:00">2026-10-24</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/24/front-end/netlify-to-lighthouse-ci/" title="从 Netlify 部署失败到 Lighthouse CI：在 GitHub Actions 中建立前端质量门禁"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="从 Netlify 部署失败到 Lighthouse CI：在 GitHub Actions 中建立前端质量门禁"/></a><div class="content"><a class="title" href="/2026/10/24/front-end/netlify-to-lighthouse-ci/" title="从 Netlify 部署失败到 Lighthouse CI：在 GitHub Actions 中建立前端质量门禁">从 Netlify 部署失败到 Lighthouse CI：在 GitHub Actions 中建立前端质量门禁</a><time datetime="2026-10-24T07:30:00.000Z" title="发表于 2026-10-24 15:30:00">2026-10-24</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2020 - 2026 By Arthur Ming</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-ribbon.min.js" size="150" alpha="0.6" zIndex="-1" mobile="false" data-click="true"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
