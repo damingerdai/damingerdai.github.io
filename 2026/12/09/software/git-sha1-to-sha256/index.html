@@ -1,0 +1,738 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>将 Git 仓库从 SHA-1 迁移到 SHA-256 | Damingerdai's Blog</title><meta name="author" content="Arthur Ming"><meta name="copyright" content="Arthur Ming"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d0d0d"><meta name="description" content="记录一次 Git 仓库从 SHA-1 到 SHA-256 的迁移过程，以及 Git 和 GitHub 对 SHA-256 的支持情况。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="将 Git 仓库从 SHA-1 迁移到 SHA-256">
+<meta property="og:url" content="http://blog.damingerdai.com/2026/12/09/software/git-sha1-to-sha256/index.html">
+<meta property="og:site_name" content="Damingerdai&#39;s Blog">
+<meta property="og:description" content="记录一次 Git 仓库从 SHA-1 到 SHA-256 的迁移过程，以及 Git 和 GitHub 对 SHA-256 的支持情况。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg">
+<meta property="article:published_time" content="2026-12-09T13:30:00.000Z">
+<meta property="article:modified_time" content="2026-12-09T13:35:02.611Z">
+<meta property="article:author" content="Arthur Ming">
+<meta property="article:tag" content="Git">
+<meta property="article:tag" content="GitHub">
+<meta property="article:tag" content="SHA-256">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "将 Git 仓库从 SHA-1 迁移到 SHA-256",
+  "url": "http://blog.damingerdai.com/2026/12/09/software/git-sha1-to-sha256/",
+  "image": "https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg",
+  "datePublished": "2026-12-09T13:30:00.000Z",
+  "dateModified": "2026-12-09T13:35:02.611Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Arthur Ming",
+      "url": "http://blog.damingerdai.com"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/avatar.png"><link rel="canonical" href="http://blog.damingerdai.com/2026/12/09/software/git-sha1-to-sha256/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const start = 6
+              const end = 18
+              const isNight =
+                start < end
+                    ? hour < start || hour >= end
+                    : hour >= start || hour < end
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', e => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '将 Git 仓库从 SHA-1 迁移到 SHA-256',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/styles.css"><meta name="generator" content="Hexo 7.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">116</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">199</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">13</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 其他</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/others/learning"><i class="fa-fw fas fa-graduation-cap"></i><span> 学习课程</span></a></li><li><a class="site-page child" href="/others/link/"><i class="fa-fw fas fa-link"></i><span> 链接</span></a></li><li><a class="site-page child" href="/others/interview/"><i class="fa-fw fas fa-glide"></i><span> 面试</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">Damingerdai's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">将 Git 仓库从 SHA-1 迁移到 SHA-256</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 其他</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/others/learning"><i class="fa-fw fas fa-graduation-cap"></i><span> 学习课程</span></a></li><li><a class="site-page child" href="/others/link/"><i class="fa-fw fas fa-link"></i><span> 链接</span></a></li><li><a class="site-page child" href="/others/interview/"><i class="fa-fw fas fa-glide"></i><span> 面试</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">将 Git 仓库从 SHA-1 迁移到 SHA-256</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-09T13:30:00.000Z" title="发表于 2026-12-09 21:30:00">2026-12-09</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-09T13:35:02.611Z" title="更新于 2026-12-09 21:35:02">2026-12-09</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E8%BD%AF%E4%BB%B6/">软件</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p>最近创建了一个新的 GitHub 仓库，在初始化远程仓库时选择了 SHA-256。不过，本地仓库仍然使用 SHA-1，因此在第一次推送代码时遇到了下面的错误：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">fatal: the receiving end does not support this repository&#x27;s hash algorithm</span><br></pre></td></tr></table></figure>
+
+<p>由于这是一个新项目，本地只有三个 commit，迁移成本比较低，所以决定将本地仓库也迁移到 SHA-256，顺便了解一下 Git 对 SHA-256 的支持情况。</p>
+<h2 id="Git-与-SHA-256"><a href="#Git-与-SHA-256" class="headerlink" title="Git 与 SHA-256"></a>Git 与 SHA-256</h2><p>Git 从 2005 年诞生以来，默认使用 SHA-1 作为对象的哈希算法。Git 中的 commit、tree、blob 和 tag 都通过对象哈希进行标识。</p>
+<p>2017 年，Google 和 CWI 公布了 SHAttered 项目，成功构造出两个内容不同但 SHA-1 哈希值相同的 PDF 文件。虽然 Git 后来引入了针对已知碰撞攻击的检测机制，但向 SHA-256 迁移仍然是长期的发展方向。</p>
+<p>Git 对 SHA-256 的支持经历了几个阶段：</p>
+<ul>
+<li>2020 年 10 月：Git 2.29 引入实验性的 SHA-256 仓库支持。</li>
+<li>2023 年 8 月：Git 2.42 将 SHA-256 仓库格式移出实验阶段。</li>
+<li>2024 年 4 月：Git 2.45 引入初步的 SHA-1 和 SHA-256 兼容对象格式支持，但这并不意味着不同格式的仓库已经可以直接互相 push 和 fetch。</li>
+</ul>
+<p>从 Git 客户端支持一种新的对象格式，到托管平台和周边工具支持这种格式，中间还有不少工作需要完成。</p>
+<h2 id="GitHub-对-SHA-256-的支持"><a href="#GitHub-对-SHA-256-的支持" class="headerlink" title="GitHub 对 SHA-256 的支持"></a>GitHub 对 SHA-256 的支持</h2><p>截至 2026 年 12 月 9 日，我已经实际验证了 GitHub 可以接收 SHA-256 仓库的推送。GitHub 远程仓库使用 SHA-256，而本地仓库使用 SHA-1 时，直接推送会失败。</p>
+<p>这次迁移完成后，使用 SSH 正常推送了全部提交，并成功建立了本地 main 分支与 origin&#x2F;main 的跟踪关系。</p>
+<p>需要注意的是，GitHub 能够托管 SHA-256 仓库，并不代表所有第三方 Git 客户端、CI&#x2F;CD 工具和 GitHub Actions 都已经兼容这种格式。尤其是一些将 commit hash 长度写死为 40 个字符的脚本，需要额外检查。</p>
+<p>GitHub 开始公开支持 SHA-256 的具体日期及预览功能的限制，仍应以其官方公告为准。</p>
+<h2 id="SHA-1-和-SHA-256-的区别"><a href="#SHA-1-和-SHA-256-的区别" class="headerlink" title="SHA-1 和 SHA-256 的区别"></a>SHA-1 和 SHA-256 的区别</h2><p>SHA-1 和 SHA-256 都是密码学哈希算法，两者最直观的区别是哈希值的长度。</p>
+<table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>SHA-1</th>
+<th>SHA-256</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>哈希长度</td>
+<td>160 bit</td>
+<td>256 bit</td>
+</tr>
+<tr>
+<td>十六进制字符数</td>
+<td>40</td>
+<td>64</td>
+</tr>
+<tr>
+<td>二进制大小</td>
+<td>20 字节</td>
+<td>32 字节</td>
+</tr>
+<tr>
+<td>理想情况下的碰撞安全强度</td>
+<td>80 bit</td>
+<td>128 bit</td>
+</tr>
+<tr>
+<td>实用碰撞攻击</td>
+<td>已存在</td>
+<td>尚无已知实用攻击</td>
+</tr>
+<tr>
+<td>Git 工具链兼容性</td>
+<td>成熟</td>
+<td>需要视工具而定</td>
+</tr>
+</tbody></table>
+<p>SHA-256 有更大的哈希空间和更强的抗碰撞能力，相应的对象标识和索引也会占用更多空间。对于普通项目，我更关心的是工具链兼容性，而不是这部分存储开销。</p>
+<p>Git 的 commit hash 不只是对源代码进行哈希计算。一个 commit 对象还包含 tree hash、父提交的 hash、作者、提交者、时间和提交信息等内容。因此，迁移哈希算法后，原有的 commit hash 都会发生变化。</p>
+<h2 id="迁移本地-Git-仓库"><a href="#迁移本地-Git-仓库" class="headerlink" title="迁移本地 Git 仓库"></a>迁移本地 Git 仓库</h2><p>Git 没有一个简单的命令可以直接修改现有仓库的对象格式。我采用的是 <code>git fast-export</code> 和 <code>git fast-import</code>，将提交历史导出，再导入一个新的 SHA-256 仓库。</p>
+<p>以下操作针对普通的单工作区仓库，假设当前分支为 <code>main</code>，远程 SHA-256 仓库为空，且没有复杂的 submodule 或特殊引用。</p>
+<h3 id="检查仓库状态"><a href="#检查仓库状态" class="headerlink" title="检查仓库状态"></a>检查仓库状态</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">git rev-parse --show-object-format</span><br><span class="line">git status</span><br></pre></td></tr></table></figure>
+
+<p>原仓库返回 <code>sha1</code>。迁移之前，先提交需要保留的修改，确保工作区干净。</p>
+<h3 id="导出提交历史"><a href="#导出提交历史" class="headerlink" title="导出提交历史"></a>导出提交历史</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">git fast-export --all --signed-tags=strip &gt; ../git-history.export</span><br><span class="line">git remote get-url origin &gt; ../git-origin.txt</span><br></pre></td></tr></table></figure>
+
+<p><code>--all</code> 用于导出引用可达的历史，<code>--signed-tags=strip</code> 会移除签名标签的签名。原有签名不能在对象哈希改变后继续有效。</p>
+<p>导出文件放在项目目录之外，避免后续误提交。</p>
+<h3 id="备份原有仓库"><a href="#备份原有仓库" class="headerlink" title="备份原有仓库"></a>备份原有仓库</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">mv</span> .git ../git-sha1-backup.git</span><br></pre></td></tr></table></figure>
+
+<p>这里没有直接删除 <code>.git</code>，而是保留了一份完整备份。如果迁移出现问题，还可以恢复原来的仓库。执行前应确认备份路径不存在。</p>
+<h3 id="创建-SHA-256-仓库"><a href="#创建-SHA-256-仓库" class="headerlink" title="创建 SHA-256 仓库"></a>创建 SHA-256 仓库</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">git init --object-format=sha256 -b main</span><br><span class="line">git rev-parse --show-object-format</span><br></pre></td></tr></table></figure>
+
+<p>此时应该返回：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sha256</span><br></pre></td></tr></table></figure>
+
+<h3 id="导入提交历史"><a href="#导入提交历史" class="headerlink" title="导入提交历史"></a>导入提交历史</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">git fast-import &lt; ../git-history.export</span><br><span class="line">git reset --mixed HEAD</span><br></pre></td></tr></table></figure>
+
+<p>使用 <code>--mixed</code> 是为了重新同步 Git 索引，同时不覆盖工作区文件。</p>
+<h3 id="检查迁移结果"><a href="#检查迁移结果" class="headerlink" title="检查迁移结果"></a>检查迁移结果</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">git status</span><br><span class="line">git <span class="built_in">log</span> --oneline</span><br><span class="line">git fsck --full</span><br><span class="line">git branch -a</span><br><span class="line">git tag</span><br></pre></td></tr></table></figure>
+
+<p>这次迁移前后的提交记录如下：</p>
+<table>
+<thead>
+<tr>
+<th>SHA-1</th>
+<th>SHA-256</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>4c5451f</code></td>
+<td><code>211196e</code></td>
+</tr>
+<tr>
+<td><code>e83885a</code></td>
+<td><code>dd201e7</code></td>
+</tr>
+<tr>
+<td><code>27f4615</code></td>
+<td><code>8300ae7</code></td>
+</tr>
+</tbody></table>
+<p>三个 commit 的顺序、提交信息、作者和提交时间都保持一致，只有对象哈希发生了变化。</p>
+<p>还可以比较迁移前后的提交数量：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">git --git-dir=../git-sha1-backup.git rev-list --all --count</span><br><span class="line">git rev-list --all --count</span><br></pre></td></tr></table></figure>
+
+<p>如果需要进一步验证代码内容，可以将两个仓库的快照分别解压到临时目录进行比较：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">old_dir=$(<span class="built_in">mktemp</span> -d)</span><br><span class="line">new_dir=$(<span class="built_in">mktemp</span> -d)</span><br><span class="line"></span><br><span class="line">git --git-dir=../git-sha1-backup.git archive main | tar -xf - -C <span class="string">&quot;<span class="variable">$old_dir</span>&quot;</span></span><br><span class="line">git archive main | tar -xf - -C <span class="string">&quot;<span class="variable">$new_dir</span>&quot;</span></span><br><span class="line"></span><br><span class="line">diff -r <span class="string">&quot;<span class="variable">$old_dir</span>&quot;</span> <span class="string">&quot;<span class="variable">$new_dir</span>&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p>没有差异输出，说明两个导出的文件快照内容一致。这不能代替对全部历史、文件模式和特殊对象的验证。</p>
+<h3 id="推送到-GitHub"><a href="#推送到-GitHub" class="headerlink" title="推送到 GitHub"></a>推送到 GitHub</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">git remote add origin <span class="string">&quot;<span class="subst">$(cat ../git-origin.txt)</span>&quot;</span></span><br><span class="line">git push -u origin main</span><br></pre></td></tr></table></figure>
+
+<p>这次推送成功了，GitHub 正常创建了远程 main 分支：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"> * [new branch]      main -&gt; main</span><br><span class="line">branch &#x27;main&#x27; set up to track &#x27;origin/main&#x27;.</span><br></pre></td></tr></table></figure>
+
+<p>如果还有需要发布的其他分支和标签，可以检查后分别推送。</p>
+<h2 id="迁移失败如何回滚"><a href="#迁移失败如何回滚" class="headerlink" title="迁移失败如何回滚"></a>迁移失败如何回滚</h2><p>因为之前保留了原来的 <code>.git</code> 目录，所以回滚比较简单：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">mv</span> .git ../git-sha256-failed.git</span><br><span class="line"><span class="built_in">mv</span> ../git-sha1-backup.git .git</span><br><span class="line"></span><br><span class="line">git status</span><br><span class="line">git rev-parse --show-object-format</span><br></pre></td></tr></table></figure>
+
+<p>这只会恢复本地仓库，不会改变 GitHub 上远程仓库的哈希算法。如果迁移后已经产生新的提交，需要先保存这些提交，再进行回滚。</p>
+<h2 id="迁移需要注意什么"><a href="#迁移需要注意什么" class="headerlink" title="迁移需要注意什么"></a>迁移需要注意什么</h2><p><code>git fast-export</code> 和 <code>git fast-import</code> 可以迁移普通的提交历史，但并不是对整个 <code>.git</code> 目录进行无损转换。</p>
+<p>原来的 commit hash 会发生变化，签名无法原样保留，本地 Git 配置、hooks、reflog 等也不会自动迁移。对于包含 submodule、特殊引用或复杂分支结构的仓库，还需要额外处理和验证。</p>
+<p>如果旧 commit hash 已经被其他项目、部署脚本或发布流程引用，这些引用也需要考虑如何更新。</p>
+<h2 id="直接创建-SHA-256-仓库"><a href="#直接创建-SHA-256-仓库" class="headerlink" title="直接创建 SHA-256 仓库"></a>直接创建 SHA-256 仓库</h2><p>如果是尚未初始化的新项目，可以直接指定对象格式：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">git init --object-format=sha256 -b main</span><br></pre></td></tr></table></figure>
+
+<p>也可以将 SHA-256 设置为新建本地仓库的默认格式：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">git config --global init.defaultObjectFormat sha256</span><br></pre></td></tr></table></figure>
+
+<p>不过，我暂时不打算修改全局配置，还是根据具体项目和远程仓库的支持情况来选择比较合适。</p>
+<h2 id="总结"><a href="#总结" class="headerlink" title="总结"></a>总结</h2><p>这次迁移的主要原因其实很简单：这是一个新仓库，只有三个 commit，没有多少历史包袱，正好可以尝试一下 SHA-256。</p>
+<p>对于已经维护多年的项目，我暂时没有主动迁移的打算。改变所有 commit hash 带来的影响，可能远大于迁移本身的工作量。现阶段，新项目可以尝试 SHA-256，已有项目则没有必要急着迁移。</p>
+<h2 id="参考资料"><a href="#参考资料" class="headerlink" title="参考资料"></a>参考资料</h2><ul>
+<li><a target="_blank" rel="noopener" href="https://github.blog/open-source/git/git-2-29-released/">Git 2.29 released</a></li>
+<li><a target="_blank" rel="noopener" href="https://git.kernel.org/pub/scm/git/git.git/tree/Documentation/RelNotes/2.42.0.txt?h=v2.42.0">Git 2.42 Release Notes</a></li>
+<li><a target="_blank" rel="noopener" href="https://github.blog/open-source/git/highlights-from-git-2-45/">Highlights from Git 2.45</a></li>
+<li><a target="_blank" rel="noopener" href="https://git-scm.com/docs/hash-function-transition">Git Hash Function Transition</a></li>
+<li><a target="_blank" rel="noopener" href="https://git-scm.com/docs/git-fast-export">git-fast-export</a></li>
+<li><a target="_blank" rel="noopener" href="https://git-scm.com/docs/git-fast-import">git-fast-import</a></li>
+<li><a target="_blank" rel="noopener" href="https://blog.github.com/changelog/2026-12-03-sha-256-git-repositories-are-now-in-public-preview/">SHA-256 Git repositories are now in public preview</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="http://blog.damingerdai.com">Arthur Ming</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="http://blog.damingerdai.com/2026/12/09/software/git-sha1-to-sha256/">http://blog.damingerdai.com/2026/12/09/software/git-sha1-to-sha256/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="http://blog.damingerdai.com" target="_blank">Damingerdai's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Git/">Git</a><a class="post-meta__tags" href="/tags/GitHub/">GitHub</a><a class="post-meta__tags" href="/tags/SHA-256/">SHA-256</a></div><div class="post-share"><div class="social-share" data-image="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录</div></div><div class="info-2"><div class="info-item-1">在 Kubernetes 集群中为 Spring Boot 微服务接入 Prometheus 监控，核心链路并不复杂，但真正落地时往往卡在几个细节上：Operator 的选择器规则、Service 端口与协议匹配、Actuator 端点暴露，以及如何把监控资源优雅地收编进 Kustomize 发布流水线。 这次结合 hoteler-api（Spring Boot 4 + Micrometer）在 hoteler-dev-namespace 的部署实践，把完整配置与踩坑经验整理下来。   一、 整体思路与关键配置集群中已通过 kube-prometheus-stack 部署了 Prometheus Operator 与 Grafana，因此最自然的接入方式是声明 ServiceMonitor，让 Operator 自动生成抓取配置，再通过 kustomization.yaml 将其纳入环境编排，同时把 application.yml 变更和镜像版本一并管理。 1. 声明 ServiceMonitor（servicemonitor.yaml）123456789101112131415...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">Arthur Ming</div><div class="author-info-description">大明二代的博客</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">116</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">199</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">13</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/damingerdai"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/damingerdai" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:mingguobin@live.com" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #4a7dbe;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">大家好，我是大明二代</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#Git-%E4%B8%8E-SHA-256"><span class="toc-number">1.</span> <span class="toc-text">Git 与 SHA-256</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#GitHub-%E5%AF%B9-SHA-256-%E7%9A%84%E6%94%AF%E6%8C%81"><span class="toc-number">2.</span> <span class="toc-text">GitHub 对 SHA-256 的支持</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#SHA-1-%E5%92%8C-SHA-256-%E7%9A%84%E5%8C%BA%E5%88%AB"><span class="toc-number">3.</span> <span class="toc-text">SHA-1 和 SHA-256 的区别</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%BF%81%E7%A7%BB%E6%9C%AC%E5%9C%B0-Git-%E4%BB%93%E5%BA%93"><span class="toc-number">4.</span> <span class="toc-text">迁移本地 Git 仓库</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%A3%80%E6%9F%A5%E4%BB%93%E5%BA%93%E7%8A%B6%E6%80%81"><span class="toc-number">4.1.</span> <span class="toc-text">检查仓库状态</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AF%BC%E5%87%BA%E6%8F%90%E4%BA%A4%E5%8E%86%E5%8F%B2"><span class="toc-number">4.2.</span> <span class="toc-text">导出提交历史</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%A4%87%E4%BB%BD%E5%8E%9F%E6%9C%89%E4%BB%93%E5%BA%93"><span class="toc-number">4.3.</span> <span class="toc-text">备份原有仓库</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%88%9B%E5%BB%BA-SHA-256-%E4%BB%93%E5%BA%93"><span class="toc-number">4.4.</span> <span class="toc-text">创建 SHA-256 仓库</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AF%BC%E5%85%A5%E6%8F%90%E4%BA%A4%E5%8E%86%E5%8F%B2"><span class="toc-number">4.5.</span> <span class="toc-text">导入提交历史</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%A3%80%E6%9F%A5%E8%BF%81%E7%A7%BB%E7%BB%93%E6%9E%9C"><span class="toc-number">4.6.</span> <span class="toc-text">检查迁移结果</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%8E%A8%E9%80%81%E5%88%B0-GitHub"><span class="toc-number">4.7.</span> <span class="toc-text">推送到 GitHub</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%BF%81%E7%A7%BB%E5%A4%B1%E8%B4%A5%E5%A6%82%E4%BD%95%E5%9B%9E%E6%BB%9A"><span class="toc-number">5.</span> <span class="toc-text">迁移失败如何回滚</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E8%BF%81%E7%A7%BB%E9%9C%80%E8%A6%81%E6%B3%A8%E6%84%8F%E4%BB%80%E4%B9%88"><span class="toc-number">6.</span> <span class="toc-text">迁移需要注意什么</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%9B%B4%E6%8E%A5%E5%88%9B%E5%BB%BA-SHA-256-%E4%BB%93%E5%BA%93"><span class="toc-number">7.</span> <span class="toc-text">直接创建 SHA-256 仓库</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%80%BB%E7%BB%93"><span class="toc-number">8.</span> <span class="toc-text">总结</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8F%82%E8%80%83%E8%B5%84%E6%96%99"><span class="toc-number">9.</span> <span class="toc-text">参考资料</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/09/software/git-sha1-to-sha256/" title="将 Git 仓库从 SHA-1 迁移到 SHA-256"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="将 Git 仓库从 SHA-1 迁移到 SHA-256"/></a><div class="content"><a class="title" href="/2026/12/09/software/git-sha1-to-sha256/" title="将 Git 仓库从 SHA-1 迁移到 SHA-256">将 Git 仓库从 SHA-1 迁移到 SHA-256</a><time datetime="2026-12-09T13:30:00.000Z" title="发表于 2026-12-09 21:30:00">2026-12-09</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"/></a><div class="content"><a class="title" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录">从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录</a><time datetime="2026-11-30T15:03:00.000Z" title="发表于 2026-11-30 23:03:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"/></a><div class="content"><a class="title" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战">WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战</a><time datetime="2026-11-09T15:25:00.000Z" title="发表于 2026-11-09 23:25:00">2026-11-09</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/25/software/k3s-lightweight-observability-victoriametrics-loki-alloy/" title="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战"/></a><div class="content"><a class="title" href="/2026/10/25/software/k3s-lightweight-observability-victoriametrics-loki-alloy/" title="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战">4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战</a><time datetime="2026-10-25T16:00:00.000Z" title="发表于 2026-10-26 00:00:00">2026-10-26</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/24/ai/mastra/mastra-multi-agent-writing-workflow/" title="从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战"/></a><div class="content"><a class="title" href="/2026/10/24/ai/mastra/mastra-multi-agent-writing-workflow/" title="从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战">从零构建 Mastra 多 Agent 写作系统：Research、Analysis、Writer 与 Reviewer 协作实战</a><time datetime="2026-10-24T09:11:00.000Z" title="发表于 2026-10-24 17:11:00">2026-10-24</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2020 - 2026 By Arthur Ming</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-ribbon.min.js" size="150" alpha="0.6" zIndex="-1" mobile="false" data-click="true"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
