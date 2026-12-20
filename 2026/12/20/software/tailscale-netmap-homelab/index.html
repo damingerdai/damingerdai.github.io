@@ -1,0 +1,754 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址 | Damingerdai's Blog</title><meta name="author" content="Arthur Ming"><meta name="copyright" content="Arthur Ming"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#0d0d0d"><meta name="description" content="外面的 Wi-Fi 和家里都用同一个网段。我在 Linux 子网路由器上配了条 NETMAP 规则，顺手查出了网关绕路的原因。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址">
+<meta property="og:url" content="http://blog.damingerdai.com/2026/12/20/software/tailscale-netmap-homelab/index.html">
+<meta property="og:site_name" content="Damingerdai&#39;s Blog">
+<meta property="og:description" content="外面的 Wi-Fi 和家里都用同一个网段。我在 Linux 子网路由器上配了条 NETMAP 规则，顺手查出了网关绕路的原因。">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg">
+<meta property="article:published_time" content="2026-12-20T12:30:00.000Z">
+<meta property="article:modified_time" content="2026-12-20T12:39:20.429Z">
+<meta property="article:author" content="Arthur Ming">
+<meta property="article:tag" content="Tailscale">
+<meta property="article:tag" content="Linux">
+<meta property="article:tag" content="iptables">
+<meta property="article:tag" content="NAT">
+<meta property="article:tag" content="macOS">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址",
+  "url": "http://blog.damingerdai.com/2026/12/20/software/tailscale-netmap-homelab/",
+  "image": "https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg",
+  "datePublished": "2026-12-20T12:30:00.000Z",
+  "dateModified": "2026-12-20T12:39:20.429Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "Arthur Ming",
+      "url": "http://blog.damingerdai.com"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/avatar.png"><link rel="canonical" href="http://blog.damingerdai.com/2026/12/20/software/tailscale-netmap-homelab/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"/><link rel="preconnect" href="//busuanzi.ibruce.info"/><link rel="stylesheet" href="/css/index.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        try {
+          const data = { value }
+
+          if (ttl != null) {
+            data.expiry = Date.now() + ttl * 86400000
+          }
+
+          localStorage.setItem(key, JSON.stringify(data))
+        } catch (e) {
+          console.error(e)
+        }
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return
+
+        try {
+          const data = JSON.parse(itemStr)
+
+          if (data.expiry && Date.now() > data.expiry) {
+            localStorage.removeItem(key)
+            return
+          }
+
+          return data.value
+        } catch {
+          localStorage.removeItem(key)
+        }
+      }
+    }
+
+    const scriptCache = new Map()
+    const cssCache = new Map()
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => {
+        if (scriptCache.has(url)) {
+          return scriptCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const script = document.createElement('script')
+
+          script.src = url
+          script.async = true
+
+          for (const key in attr) {
+            script.setAttribute(key, attr[key])
+          }
+
+          script.onload = resolve
+          script.onerror = reject
+
+          document.head.appendChild(script)
+        })
+
+        scriptCache.set(url, promise)
+
+        return promise
+      },
+      getCSS: (url, id) => {
+        if (cssCache.has(url)) {
+          return cssCache.get(url)
+        }
+
+        const promise = new Promise((resolve, reject) => {
+          const link = document.createElement('link')
+
+          link.rel = 'stylesheet'
+          link.href = url
+
+          if (id) {
+            link.id = id
+          }
+
+          link.onload = resolve
+          link.onerror = reject
+
+          document.head.appendChild(link)
+        })
+
+        cssCache.set(url, promise)
+
+        return promise
+      },
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!false && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const metaThemeColor = document.querySelector('meta[name="theme-color"]')
+      const activateDarkMode = () => {
+        document.documentElement.dataset.theme = 'dark'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.dataset.theme = 'light'
+        if (metaThemeColor !== null) {
+          metaThemeColor.setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          const mediaQueryDark = window.matchMedia('(prefers-color-scheme: dark)')
+          const mediaQueryLight = window.matchMedia('(prefers-color-scheme: light)')
+
+          if (theme === undefined) {
+            if (mediaQueryLight.matches) activateLightMode()
+            else if (mediaQueryDark.matches) activateDarkMode()
+            else {
+              const hour = new Date().getHours()
+              const start = 6
+              const end = 18
+              const isNight =
+                start < end
+                    ? hour < start || hour >= end
+                    : hour >= start || hour < end
+              isNight ? activateDarkMode() : activateLightMode()
+            }
+            mediaQueryDark.addEventListener('change', e => {
+              if (saveToLocal.get('theme') === undefined) {
+                e.matches ? activateDarkMode() : activateLightMode()
+              }
+            })
+          } else {
+            theme === 'light' ? activateLightMode() : activateDarkMode()
+          }
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: true
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: 'Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/styles.css"><meta name="generator" content="Hexo 7.3.0"></head><body><div id="sidebar"><div id="menu-mask"></div><div id="sidebar-menus"><div class="avatar-img text-center"><img src="/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="site-data text-center"><a href="/archives/"><div class="headline">文章</div><div class="length-num">117</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">204</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">13</div></a></div><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 其他</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/others/learning"><i class="fa-fw fas fa-graduation-cap"></i><span> 学习课程</span></a></li><li><a class="site-page child" href="/others/link/"><i class="fa-fw fas fa-link"></i><span> 链接</span></a></li><li><a class="site-page child" href="/others/interview/"><i class="fa-fw fas fa-glide"></i><span> 面试</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div></div></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header" style="background-image: url(https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg);"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">Damingerdai's Blog</span></a><a class="nav-page-title" href="/"><span class="site-name">Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"><div class="menus_items"><div class="menus_item"><a class="site-page" href="/"><i class="fa-fw fas fa-home"></i><span> 首页</span></a></div><div class="menus_item"><a class="site-page" href="/archives/"><i class="fa-fw fas fa-archive"></i><span> 归类</span></a></div><div class="menus_item"><a class="site-page" href="/tags/"><i class="fa-fw fas fa-tags"></i><span> 标签</span></a></div><div class="menus_item"><a class="site-page" href="/categories/"><i class="fa-fw fas fa-folder-open"></i><span> 分类</span></a></div><div class="menus_item"><span class="site-page group"><i class="fa-fw fas fa-list"></i><span> 其他</span><i class="fas fa-chevron-down"></i></span><ul class="menus_item_child"><li><a class="site-page child" href="/others/learning"><i class="fa-fw fas fa-graduation-cap"></i><span> 学习课程</span></a></li><li><a class="site-page child" href="/others/link/"><i class="fa-fw fas fa-link"></i><span> 链接</span></a></li><li><a class="site-page child" href="/others/interview/"><i class="fa-fw fas fa-glide"></i><span> 面试</span></a></li></ul></div><div class="menus_item"><a class="site-page" href="/about/"><i class="fa-fw fas fa-heart"></i><span> 关于</span></a></div></div><div id="toggle-menu"><span class="site-page"><i class="fas fa-bars fa-fw"></i></span></div></div></nav><div id="post-info"><h1 class="post-title">Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2026-12-20T12:30:00.000Z" title="发表于 2026-12-20 20:30:00">2026-12-20</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2026-12-20T12:39:20.429Z" title="更新于 2026-12-20 20:39:20">2026-12-20</time></span><span class="post-meta-categories"><span class="post-meta-separator">|</span><i class="fas fa-inbox fa-fw post-meta-icon"></i><a class="post-meta-categories" href="/categories/%E8%BD%AF%E4%BB%B6/">软件</a></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><p>出门在外，我一般直接用内网 IP 连家里的服务器。家里有台 Linux 机器跑着 Tailscale，开了子网路由，其他机器不用单独装客户端。</p>
+<p>有次在外面连上 Wi-Fi，用内网 IP 连不上家里的服务器，用 Tailscale 分配的地址却能 SSH 到家里的网关。</p>
+<p>我在 Mac 上查了下去往服务器的路由。文里的地址和网卡名都换过，拿 <code>192.168.50.42</code> 举例。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">route -n get 192.168.50.42</span><br></pre></td></tr></table></figure>
+
+<p>出口是 Mac 的 Wi-Fi 网卡。看了眼当前 Wi-Fi 分配的地址，跟家里一样，用的都是 <code>192.168.50.0/24</code>。</p>
+<p>这就有点麻烦了。哪怕眼前这个局域网里压根没有 <code>.42</code>，Mac 也会在本地找它。</p>
+<h2 id="给几台机器加-32，还是换个网段？"><a href="#给几台机器加-32，还是换个网段？" class="headerlink" title="给几台机器加 &#x2F;32，还是换个网段？"></a>给几台机器加 &#x2F;32，还是换个网段？</h2><p>我在 Mac 上试过给单个 IP 加一条 &#x2F;32 路由。再跑一次 <code>route -n get</code>，出口就从 Wi-Fi 网卡变成了 <code>utun</code>。这招管用，&#x2F;32 比本地的 &#x2F;24 匹配得更具体。</p>
+<p>问题是，假如两个局域网里恰好都有一台 <code>.42</code>，我把它指向家里以后，想连本地的 <code>.42</code> 就得先把路由改回去。家里每多一台要访问的机器，还得多维护一条路由。</p>
+<p>当时考虑过这几种做法。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>访问地址</th>
+<th>改动位置</th>
+<th>优点</th>
+<th>局限</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>&#x2F;32 主机路由</td>
+<td><code>192.168.50.42</code></td>
+<td>网关宣告单个地址并批准，或在客户端加主机路由</td>
+<td>保留原 IP，无需配置 NAT</td>
+<td>同一个 IP 只能优先走一边，设备多了要逐个维护</td>
+<td>固定访问几台服务器</td>
+</tr>
+<tr>
+<td>1:1 NAT 网段映射</td>
+<td><code>10.86.50.42</code></td>
+<td>网关配置 NETMAP，宣告并批准映射网段</td>
+<td>一条规则覆盖整个网段，两边同 IP 的设备可以同时访问</td>
+<td>需要另选不冲突的网段，维护规则并处理持久化</td>
+<td>家里设备较多，常用 IPv4 工具</td>
+</tr>
+<tr>
+<td>Tailscale 4via6</td>
+<td>站点专属 IPv6 地址或名称</td>
+<td>为站点分配 ID，生成、宣告并批准 IPv6 路由</td>
+<td>官方原生支持重叠 IPv4 网段，不用手写 NAT 规则</td>
+<td>客户端应用需要支持 IPv6，手输地址不方便</td>
+<td>多个站点网段重复，习惯用域名访问</td>
+</tr>
+<tr>
+<td>Tailscale 直连或 SSH 转发</td>
+<td>节点的 Tailscale 地址或 <code>127.0.0.1:端口</code></td>
+<td>目标机安装 Tailscale，或通过可达的 SSH 跳板机转发</td>
+<td>不用调整整个网段的路由</td>
+<td>直连需要目标机入网，端口转发按服务配置</td>
+<td>临时登录或访问少数服务</td>
+</tr>
+</tbody></table>
+<p>临时登一下网关，用它自己的 Tailscale 地址就够了。我平时还要连家里其他几台机器，SSH 以外的服务也要用。4via6 能解决这个问题，只是我习惯了直接敲 IPv4 地址，懒得再给每台机器起个别名。</p>
+<p>最后我给家里的设备选了个映射段 <code>10.86.50.0/24</code>。在家敲 <code>192.168.50.42</code>，出门敲 <code>10.86.50.42</code>，末尾的 <code>42</code> 不变。</p>
+<table>
+<thead>
+<tr>
+<th>设备</th>
+<th>家里的真实地址</th>
+<th>在外面访问家里</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Linux 网关</td>
+<td><code>192.168.50.10</code></td>
+<td><code>10.86.50.10</code></td>
+</tr>
+<tr>
+<td>开发机</td>
+<td><code>192.168.50.42</code></td>
+<td><code>10.86.50.42</code></td>
+</tr>
+<tr>
+<td>另一台服务器</td>
+<td><code>192.168.50.73</code></td>
+<td><code>10.86.50.73</code></td>
+</tr>
+</tbody></table>
+<p>家里的 DHCP 和各台机器的 IP 都没动。选映射段倒是得花点时间，除了平时连的 Wi-Fi，还要查一下 VPN、Docker 网桥和 Tailscale 已经在用的网段。挑到重复的，麻烦就搬到了另一个地址上。</p>
+<h2 id="网关怎么也走了-Tailscale？"><a href="#网关怎么也走了-Tailscale？" class="headerlink" title="网关怎么也走了 Tailscale？"></a>网关怎么也走了 Tailscale？</h2><p>折腾到一半，家里另外两台机器都 ping 不通网关的内网 IP 了。其中一台查邻居表，网关那条记录显示 <code>FAILED</code>。我手动绑了 MAC 地址，发了 5 个包，一个都没回来。</p>
+<p>好在用 Tailscale 地址还能登录。我回到网关上，反过来查它怎么访问家里的开发机。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">ip route get 192.168.50.42</span><br><span class="line">ip rule show</span><br><span class="line">ip route show table 52</span><br></pre></td></tr></table></figure>
+
+<p>第一条命令的结果就有点奇怪。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">192.168.50.42 dev tailscale0 table 52</span><br></pre></td></tr></table></figure>
+
+<p>两台机器明明连着家里的 Wi-Fi，网关却要把包发进隧道。再看策略路由，跟这次查询有关的有两条。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">5270:   from all lookup 52</span><br><span class="line">32766:  from all lookup main</span><br></pre></td></tr></table></figure>
+
+<p>表 52 里正好有这么一条。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">192.168.50.0/24 dev tailscale0</span><br></pre></td></tr></table></figure>
+
+<p>我家有两台机器在做子网路由。这台网关开了 <code>--accept-routes</code>，把另一台宣告的家庭网段也收了进来。Linux 按优先级先查表 52，已经匹配上了，主路由表里那条 Wi-Fi 直连路由根本轮不到。</p>
+<p>这台网关不需要访问其他节点宣告的子网，我就关掉了路由接收。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">sudo tailscale <span class="built_in">set</span> --accept-routes=<span class="literal">false</span></span><br><span class="line">ip route get 192.168.50.42</span><br><span class="line">ping -c 5 192.168.50.42</span><br></pre></td></tr></table></figure>
+
+<p>这次出口回到了无线网卡，开发机也有了回应。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">192.168.50.42 dev wlan0 src 192.168.50.10</span><br></pre></td></tr></table></figure>
+
+<p>改完以后，开发机回包了。之前邻居表里的 <code>FAILED</code> 是怎么回事，单凭这次测试还解释不了。</p>
+<p>我原来担心关掉 <code>--accept-routes</code>，这台机器就不能再当子网路由器了。实际关掉的是它从别处接收的路由，自己往外宣告哪些网段仍由 <code>--advertise-routes</code> 决定。如果还指望它访问另一个站点，关之前得把那边的路由也算进去。</p>
+<h2 id="网关上只加了一条-iptables-规则"><a href="#网关上只加了一条-iptables-规则" class="headerlink" title="网关上只加了一条 iptables 规则"></a>网关上只加了一条 iptables 规则</h2><p>以下操作都在家里的 Linux 网关上执行。我的环境已经启用了 IPv4 转发，也保留了 Tailscale 默认的子网 SNAT。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">sysctl net.ipv4.ip_forward</span><br><span class="line">sudo tailscale debug prefs | grep -E <span class="string">&#x27;RouteAll|NoSNAT&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>这里期望看到 <code>ip_forward = 1</code>、<code>RouteAll: false</code> 和 <code>NoSNAT: false</code>。如果转发还没开启，可以先执行 <code>sudo sysctl -w net.ipv4.ip_forward=1</code>，持久化配置放在后面。</p>
+<h3 id="添加目的地址映射"><a href="#添加目的地址映射" class="headerlink" title="添加目的地址映射"></a>添加目的地址映射</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">sudo iptables -t nat -A PREROUTING \</span><br><span class="line">  -i tailscale0 \</span><br><span class="line">  -d 10.86.50.0/24 \</span><br><span class="line">  -j NETMAP --to 192.168.50.0/24</span><br></pre></td></tr></table></figure>
+
+<p>这条 <code>-A</code> 命令跑一次就行，重复执行会追加相同的规则。</p>
+<p>拿 SSH 连开发机来说，网关从 <code>tailscale0</code> 收到包时，目的地址还是 <code>10.86.50.42</code>。在 PREROUTING 里，NETMAP 把前 24 位换掉，留下最后 8 位，目的地址就成了 <code>192.168.50.42</code>。</p>
+<p>接下来正好用到前面查过的路由。网关得把这个包从 <code>wlan0</code> 发出去。如果还走表 52，地址改对了，包照样绕路。</p>
+<p>回程沿用 Tailscale 默认的 SNAT。开发机看到的来源是网关的内网地址，回复也交给网关，连接跟踪负责反向转换。这样省了给家里每台机器配回程路由的工夫，代价是光看开发机的 SSH 日志，分不清连接来自哪台 Tailscale 客户端。</p>
+<h3 id="宣告映射网段"><a href="#宣告映射网段" class="headerlink" title="宣告映射网段"></a>宣告映射网段</h3><p>我保留了原来的家庭网段，同时加上新的映射网段。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">sudo tailscale <span class="built_in">set</span> \</span><br><span class="line">  --advertise-routes=192.168.50.0/24,10.86.50.0/24 \</span><br><span class="line">  --accept-routes=<span class="literal">false</span></span><br></pre></td></tr></table></figure>
+
+<p><code>--advertise-routes</code> 会替换完整列表。有其他宣告的网段时，记得一并写上。只需要映射地址时，也可以只宣告 <code>10.86.50.0/24</code>。</p>
+<p>接着在 <a target="_blank" rel="noopener" href="https://login.tailscale.com/admin/machines">Tailscale 管理后台</a> 找到网关，批准新路由，并确认访问策略允许需要的用户访问映射后的目标和端口。原网段上的授权不要想当然地照搬到新地址。</p>
+<p>如果还保留着原网段宣告或之前加过的 &#x2F;32 路由，访问本地同名设备前也要检查原地址走哪边。映射给了家里设备一个新入口，原地址的路由优先级依然由客户端决定。</p>
+<h2 id="SSH-认出了这台机器"><a href="#SSH-认出了这台机器" class="headerlink" title="SSH 认出了这台机器"></a>SSH 认出了这台机器</h2><p>回到 Mac 上试了一下。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">route -n get 10.86.50.42</span><br><span class="line">ssh user@10.86.50.42</span><br></pre></td></tr></table></figure>
+
+<p>这回出口是 <code>utun</code>。SSH 说没见过这个地址，紧接着又给了一条提示。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">This host key is known by the following other names/addresses:</span><br><span class="line">    ~/.ssh/known_hosts:…: 192.168.50.42</span><br></pre></td></tr></table></figure>
+
+<p>新地址头一次用，主机密钥和以前用内网 IP 登录时存下来的一样。核对过指纹，我用映射地址登上了家里的开发机。</p>
+<p>后来我又从另一台 Linux 机器 ping 了三个映射地址。网关自己回的包 TTL 是 64，另外两台都是 63，和后两台多经过一次转发的情况吻合。</p>
+<p>如果遇到访问超时，可以在网关上观察新连接有没有命中规则。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sudo iptables -t nat -L PREROUTING -n -v | grep NETMAP</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li>新建 SSH 连接后计数仍为零，先查客户端出口、路由审批、访问策略，以及是否有另一台网关宣告了相同的映射网段。</li>
+<li>计数增加但连不上，先从网关直连真实 IP，再检查转发链、SNAT 和回程路由。</li>
+</ul>
+<p>NAT 表通常只处理一个连接的首包，计数不会随每个数据包增长。这次默认 SNAT 就够用了，我没有额外添加 MASQUERADE 或整段放行的 FORWARD 规则。</p>
+<h2 id="我没重启网关"><a href="#我没重启网关" class="headerlink" title="我没重启网关"></a>我没重启网关</h2><p>SSH 登录时，Ubuntu 提示需要重启。可我人还在外面，万一重启后连网关都登不上，就只能等回家处理了。</p>
+<p>手动加的 NETMAP 规则也得留到下次开机。网关上跑着 Docker，我不想把它和 Tailscale 动态生成的规则一块儿存下来，干脆写了个 systemd 服务，开机时只补这一条。</p>
+<p>先确认 <code>command -v iptables</code> 的路径。下面的示例使用 Ubuntu 上的 <code>/usr/sbin/iptables</code>。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">sudo <span class="built_in">tee</span> /etc/systemd/system/tailscale-netmap.service &gt;/dev/null &lt;&lt;<span class="string">&#x27;UNIT&#x27;</span></span><br><span class="line">[Unit]</span><br><span class="line">Description=Tailscale 1:1 NAT <span class="keyword">for</span> Home Network</span><br><span class="line">Wants=network-online.target tailscaled.service</span><br><span class="line">After=network-online.target tailscaled.service docker.service</span><br><span class="line"></span><br><span class="line">[Service]</span><br><span class="line">Type=oneshot</span><br><span class="line">RemainAfterExit=<span class="built_in">yes</span></span><br><span class="line">ExecStart=/bin/sh -ec <span class="string">&#x27;/usr/sbin/iptables -w 10 -t nat -C PREROUTING -i tailscale0 -d 10.86.50.0/24 -j NETMAP --to 192.168.50.0/24 || /usr/sbin/iptables -w 10 -t nat -A PREROUTING -i tailscale0 -d 10.86.50.0/24 -j NETMAP --to 192.168.50.0/24&#x27;</span></span><br><span class="line">ExecStop=-/usr/sbin/iptables -w 10 -t nat -D PREROUTING -i tailscale0 -d 10.86.50.0/24 -j NETMAP --to 192.168.50.0/24</span><br><span class="line"></span><br><span class="line">[Install]</span><br><span class="line">WantedBy=multi-user.target</span><br><span class="line">UNIT</span><br><span class="line"></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&#x27;net.ipv4.ip_forward = 1&#x27;</span> | sudo <span class="built_in">tee</span> /etc/sysctl.d/99-tailscale-netmap.conf</span><br></pre></td></tr></table></figure>
+
+<p>服务启动时先用 <code>-C</code> 检查规则，找不到才用 <code>-A</code> 添加。服务处于活动状态时，停止它会删除这条映射。它只在启动时检查一次，运行期间如果防火墙规则被清空，服务不会自动补回。</p>
+<p>我当时人在外面，没法直接接触网关。当前规则已经生效，所以只检查服务文件并设置开机启动。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">sudo systemd-analyze verify /etc/systemd/system/tailscale-netmap.service</span><br><span class="line">sudo systemctl daemon-reload</span><br><span class="line">sudo systemctl <span class="built_in">enable</span> tailscale-netmap.service</span><br><span class="line"></span><br><span class="line">systemctl is-enabled tailscale-netmap.service</span><br><span class="line">sudo iptables -t nat -S PREROUTING | grep NETMAP</span><br><span class="line">sysctl net.ipv4.ip_forward</span><br></pre></td></tr></table></figure>
+
+<p>最后查到服务是 <code>enabled</code>，PREROUTING 里只有一条 NETMAP，<code>ip_forward</code> 也是 1。我只跑了 <code>enable</code>，没加 <code>--now</code>。现在用的还是手动加的那条规则，服务本身还没跑过。</p>
+<p>等回家重启网关，再查这两项。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">journalctl -b -u tailscale-netmap.service --no-pager</span><br><span class="line">sudo iptables -t nat -S PREROUTING | grep NETMAP</span><br></pre></td></tr></table></figure>
+
+<p>到时候还得从外面重新连一次 <code>ssh user@10.86.50.42</code>，才能确认开机后这条映射也能用。</p>
+<h2 id="参考资料"><a href="#参考资料" class="headerlink" title="参考资料"></a>参考资料</h2><ul>
+<li><a target="_blank" rel="noopener" href="https://tailscale.com/docs/features/subnet-routers">Tailscale 子网路由与高可用配置</a></li>
+<li><a target="_blank" rel="noopener" href="https://tailscale.com/docs/features/subnet-routers/4via6-subnets">Tailscale 4via6 与重叠网段</a></li>
+<li><a target="_blank" rel="noopener" href="https://tailscale.com/docs/reference/troubleshooting/network-configuration/disable-subnet-route-masquerading">Tailscale 子网路由的默认 SNAT 行为</a></li>
+<li><a target="_blank" rel="noopener" href="https://man7.org/linux/man-pages/man8/iptables-extensions.8.html">iptables-extensions 手册中的 NETMAP</a></li>
+</ul>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="http://blog.damingerdai.com">Arthur Ming</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="http://blog.damingerdai.com/2026/12/20/software/tailscale-netmap-homelab/">http://blog.damingerdai.com/2026/12/20/software/tailscale-netmap-homelab/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="http://blog.damingerdai.com" target="_blank">Damingerdai's Blog</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/Tailscale/">Tailscale</a><a class="post-meta__tags" href="/tags/Linux/">Linux</a><a class="post-meta__tags" href="/tags/iptables/">iptables</a><a class="post-meta__tags" href="/tags/NAT/">NAT</a><a class="post-meta__tags" href="/tags/macOS/">macOS</a></div><div class="post-share"><div class="social-share" data-image="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" data-sites="facebook,x,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/sharejs/dist/js/social-share.min.js" defer></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related full-width" href="/2026/12/09/software/git-sha1-to-sha256/" title="将 Git 仓库从 SHA-1 迁移到 SHA-256"><img class="cover" src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="onerror=null;src='/img/404.jpg'" alt="cover of next post"><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">将 Git 仓库从 SHA-1 迁移到 SHA-256</div></div><div class="info-2"><div class="info-item-1">最近创建了一个新的 GitHub 仓库，在初始化远程仓库时选择了 SHA-256。不过，本地仓库仍然使用 SHA-1，因此在第一次推送代码时遇到了下面的错误： 1fatal: the receiving end does not support this repository&#x27;s hash algorithm  由于这是一个新项目，本地只有三个 commit，迁移成本比较低，所以决定将本地仓库也迁移到 SHA-256，顺便了解一下 Git 对 SHA-256 的支持情况。 Git 与 SHA-256Git 从 2005 年诞生以来，默认使用 SHA-1 作为对象的哈希算法。Git 中的 commit、tree、blob 和 tag 都通过对象哈希进行标识。 2017 年，Google 和 CWI 公布了 SHAttered 项目，成功构造出两个内容不同但 SHA-1 哈希值相同的 PDF 文件。虽然 Git 后来引入了针对已知碰撞攻击的检测机制，但向 SHA-256 迁移仍然是长期的发展方向。 Git 对 SHA-256 的支持经历了几个阶段：  2020 年 10 月...</div></div></div></a></nav></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/avatar.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar"/></div><div class="author-info-name">Arthur Ming</div><div class="author-info-description">大明二代的博客</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">117</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">204</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">13</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/damingerdai"><i class="fab fa-github"></i><span>Follow Me</span></a><div class="card-info-social-icons"><a class="social-icon" href="https://github.com/damingerdai" target="_blank" title="Github"><i class="fab fa-github" style="color: #24292e;"></i></a><a class="social-icon" href="mailto:mingguobin@live.com" target="_blank" title="Email"><i class="fas fa-envelope" style="color: #4a7dbe;"></i></a></div></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">大家好，我是大明二代</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%BB%99%E5%87%A0%E5%8F%B0%E6%9C%BA%E5%99%A8%E5%8A%A0-32%EF%BC%8C%E8%BF%98%E6%98%AF%E6%8D%A2%E4%B8%AA%E7%BD%91%E6%AE%B5%EF%BC%9F"><span class="toc-number">1.</span> <span class="toc-text">给几台机器加 &#x2F;32，还是换个网段？</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%BD%91%E5%85%B3%E6%80%8E%E4%B9%88%E4%B9%9F%E8%B5%B0%E4%BA%86-Tailscale%EF%BC%9F"><span class="toc-number">2.</span> <span class="toc-text">网关怎么也走了 Tailscale？</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%BD%91%E5%85%B3%E4%B8%8A%E5%8F%AA%E5%8A%A0%E4%BA%86%E4%B8%80%E6%9D%A1-iptables-%E8%A7%84%E5%88%99"><span class="toc-number">3.</span> <span class="toc-text">网关上只加了一条 iptables 规则</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%B7%BB%E5%8A%A0%E7%9B%AE%E7%9A%84%E5%9C%B0%E5%9D%80%E6%98%A0%E5%B0%84"><span class="toc-number">3.1.</span> <span class="toc-text">添加目的地址映射</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%A3%E5%91%8A%E6%98%A0%E5%B0%84%E7%BD%91%E6%AE%B5"><span class="toc-number">3.2.</span> <span class="toc-text">宣告映射网段</span></a></li></ol></li><li class="toc-item toc-level-2"><a class="toc-link" href="#SSH-%E8%AE%A4%E5%87%BA%E4%BA%86%E8%BF%99%E5%8F%B0%E6%9C%BA%E5%99%A8"><span class="toc-number">4.</span> <span class="toc-text">SSH 认出了这台机器</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%88%91%E6%B2%A1%E9%87%8D%E5%90%AF%E7%BD%91%E5%85%B3"><span class="toc-number">5.</span> <span class="toc-text">我没重启网关</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%8F%82%E8%80%83%E8%B5%84%E6%96%99"><span class="toc-number">6.</span> <span class="toc-text">参考资料</span></a></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item"><a class="thumbnail" href="/2026/12/20/software/tailscale-netmap-homelab/" title="Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址"/></a><div class="content"><a class="title" href="/2026/12/20/software/tailscale-netmap-homelab/" title="Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址">Tailscale 子网路由遇到同网段冲突，用 NETMAP 给家里的设备换个访问地址</a><time datetime="2026-12-20T12:30:00.000Z" title="发表于 2026-12-20 20:30:00">2026-12-20</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/12/09/software/git-sha1-to-sha256/" title="将 Git 仓库从 SHA-1 迁移到 SHA-256"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="将 Git 仓库从 SHA-1 迁移到 SHA-256"/></a><div class="content"><a class="title" href="/2026/12/09/software/git-sha1-to-sha256/" title="将 Git 仓库从 SHA-1 迁移到 SHA-256">将 Git 仓库从 SHA-1 迁移到 SHA-256</a><time datetime="2026-12-09T13:30:00.000Z" title="发表于 2026-12-09 21:30:00">2026-12-09</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录"/></a><div class="content"><a class="title" href="/2026/11/30/back-end/spring-boot4-servicemonitor-kustomize/" title="从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录">从零接入 Spring Boot 4 监控：ServiceMonitor 与 Kustomize 实战记录</a><time datetime="2026-11-30T15:03:00.000Z" title="发表于 2026-11-30 23:03:00">2026-11-30</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战"/></a><div class="content"><a class="title" href="/2026/11/09/back-end/webauthn-angular-spring-boot/" title="WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战">WebAuthn 入门：从无密码认证原理到 Angular + Spring Boot 实战</a><time datetime="2026-11-09T15:25:00.000Z" title="发表于 2026-11-09 23:25:00">2026-11-09</time></div></div><div class="aside-list-item"><a class="thumbnail" href="/2026/10/25/software/k3s-lightweight-observability-victoriametrics-loki-alloy/" title="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战"><img src="https://i.loli.net/2020/05/01/gkihqEjXxJ5UZ1C.jpg" onerror="this.onerror=null;this.src='/img/404.jpg'" alt="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战"/></a><div class="content"><a class="title" href="/2026/10/25/software/k3s-lightweight-observability-victoriametrics-loki-alloy/" title="4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战">4GB 内存跑 Kubernetes 可观测性：K3s + FluxCD + VictoriaMetrics + Loki + Grafana Alloy 实战</a><time datetime="2026-10-25T16:00:00.000Z" title="发表于 2026-10-26 00:00:00">2026-10-26</time></div></div></div></div></div></div></main><footer id="footer"><div class="footer-other"><div class="footer-copyright"><span class="copyright">&copy;&nbsp;2020 - 2026 By Arthur Ming</span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="/js/utils.js"></script><script src="/js/main.js"></script><div class="js-pjax"><script>(() => {
+  const parseViewBox = viewBox => {
+    if (!viewBox) return null
+    const parts = viewBox.trim().split(/[\s,]+/).map(n => Number(n))
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n))) return null
+    return parts
+  }
+
+  const getSvgViewBox = svg => {
+    const attr = parseViewBox(svg.getAttribute('viewBox'))
+    if (attr) return attr
+
+    // Fallback: use bbox to build a viewBox
+    try {
+      const bbox = svg.getBBox()
+      if (bbox && bbox.width && bbox.height) return [bbox.x, bbox.y, bbox.width, bbox.height]
+    } catch (e) {
+      // getBBox may fail on some edge cases; ignore
+    }
+
+    const w = Number(svg.getAttribute('width')) || 0
+    const h = Number(svg.getAttribute('height')) || 0
+    if (w > 0 && h > 0) return [0, 0, w, h]
+    return [0, 0, 100, 100]
+  }
+
+  const setSvgViewBox = (svg, vb) => {
+    svg.setAttribute('viewBox', `${vb[0]} ${vb[1]} ${vb[2]} ${vb[3]}`)
+  }
+
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
+
+  const openSvgInNewTab = ({ source, initViewBox }) => {
+    const getClonedSvg = () => {
+      if (typeof source === 'string') {
+        const template = document.createElement('template')
+        template.innerHTML = source.trim()
+        const svg = template.content.querySelector('svg')
+        return svg ? svg.cloneNode(true) : null
+      }
+      if (source && typeof source.cloneNode === 'function') {
+        return source.cloneNode(true)
+      }
+      return null
+    }
+
+    const clone = getClonedSvg()
+    if (!clone) return
+    if (initViewBox && initViewBox.length === 4) {
+      clone.setAttribute('viewBox', initViewBox.join(' '))
+    }
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    if (!clone.getAttribute('xmlns:xlink') && clone.innerHTML.includes('xlink:')) {
+      clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink')
+    }
+    // inject background to match current theme
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark'
+    const bg = getComputedStyle(document.body).backgroundColor || (isDark ? '#1e1e1e' : '#ffffff')
+    if (!clone.style.background) clone.style.background = bg
+
+    const serializer = new XMLSerializer()
+    const svgSource = serializer.serializeToString(clone)
+    const htmlSource = `<!doctype html><html><head><meta charset="utf-8" />
+      <style>
+        html, body { width: 100%; height: 100%; margin: 0; display: flex; align-items: center; justify-content: center; background: ${bg}; }
+        svg { max-width: 100%; max-height: 100%; height: auto; width: auto; }
+      </style>
+      </head><body>${svgSource}</body></html>`
+    const blob = new Blob([htmlSource], { type: 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener')
+
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const attachMermaidViewerButton = wrap => {
+    let btn = wrap.querySelector('.mermaid-open-btn')
+    if (!btn) {
+      btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'mermaid-open-btn'
+      wrap.appendChild(btn)
+    }
+
+    btn.innerHTML = '<i class="fa fa-search fa-fw" aria-hidden="true"></i>'
+
+    if (!btn.__mermaidViewerBound) {
+      btn.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        const svg = wrap.__mermaidOriginalSvg || wrap.querySelector('svg')
+        if (!svg) return
+        const initViewBox = wrap.__mermaidInitViewBox
+        openSvgInNewTab({ source: svg, initViewBox })
+      })
+      btn.__mermaidViewerBound = true
+    }
+  }
+
+  // Zoom around a point (px, py) in the SVG viewport (in viewBox coordinates)
+  const zoomAtPoint = (vb, factor, px, py) => {
+    const w = vb[2] * factor
+    const h = vb[3] * factor
+    const nx = px - (px - vb[0]) * factor
+    const ny = py - (py - vb[1]) * factor
+    return [nx, ny, w, h]
+  }
+
+  const initMermaidGestures = wrap => {
+    // Clean up previous event listeners and pending frames
+    if (wrap.__mermaidAbortController) {
+      wrap.__mermaidAbortController.abort()
+      if (wrap.__mermaidRafId) cancelAnimationFrame(wrap.__mermaidRafId)
+    }
+    const ac = new AbortController()
+    wrap.__mermaidAbortController = ac
+    const svg = wrap.querySelector('svg')
+    if (!svg) return
+
+    // Ensure viewBox exists so gestures always work
+    const initVb = getSvgViewBox(svg)
+    wrap.__mermaidInitViewBox = initVb
+    wrap.__mermaidCurViewBox = initVb.slice()
+    setSvgViewBox(svg, initVb)
+    // Disable default gestures to prevent scroll chaining and pinch-zoom penetration in Chrome
+    svg.style.touchAction = 'none'
+
+    // Cache BoundingClientRect, throttled on scroll to reduce reflow
+    let cachedRect = svg.getBoundingClientRect()
+    let rectDirty = false
+    const markRectDirty = () => { rectDirty = true }
+    window.addEventListener('resize', markRectDirty, { signal: ac.signal })
+    window.addEventListener('scroll', markRectDirty, { signal: ac.signal, capture: true })
+    const getRect = () => {
+      if (rectDirty) {
+        cachedRect = svg.getBoundingClientRect()
+        rectDirty = false
+      }
+      return cachedRect
+    }
+
+    // Precompute clamp bounds from initial viewBox
+    const minW = initVb[2] * 0.1
+    const maxW = initVb[2] * 10
+    const minH = initVb[3] * 0.1
+    const maxH = initVb[3] * 10
+    const clampVb = vb => {
+      const out = vb.slice()
+      out[2] = clamp(out[2], minW, maxW)
+      out[3] = clamp(out[3], minH, maxH)
+      return out
+    }
+
+    // Throttle DOM updates using requestAnimationFrame
+    let pendingVb = null
+    let rafId = null
+    const applyVb = () => {
+      if (pendingVb) {
+        wrap.__mermaidCurViewBox = pendingVb
+        setSvgViewBox(svg, pendingVb)
+        pendingVb = null
+      }
+      rafId = null
+      wrap.__mermaidRafId = null
+    }
+    const setCurVb = vb => {
+      pendingVb = clampVb(vb)
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyVb)
+        wrap.__mermaidRafId = rafId
+      }
+    }
+
+    const state = {
+      pointers: new Map(),
+      startVb: null,
+      startDist: 0,
+      lastPointerX: 0,
+      lastPointerY: 0
+    }
+
+    const onPointerDown = e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      svg.setPointerCapture(e.pointerId)
+      const curVb = wrap.__mermaidCurViewBox
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (state.pointers.size === 1) {
+        state.startVb = curVb.slice()
+        state.lastPointerX = e.clientX
+        state.lastPointerY = e.clientY
+      } else if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        state.startDist = Math.hypot(dx, dy)
+        state.startVb = curVb.slice()
+      }
+    }
+
+    const onPointerMove = e => {
+      if (!state.pointers.has(e.pointerId)) return
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      if (state.pointers.size === 1 && state.startVb) {
+        const p = state.pointers.values().next().value
+        const dxClient = p.x - state.lastPointerX
+        const dyClient = p.y - state.lastPointerY
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+        const dx = dxClient * (curVb[2] / rect.width)
+        const dy = dyClient * (curVb[3] / rect.height)
+        setCurVb([curVb[0] - dx, curVb[1] - dy, curVb[2], curVb[3]])
+        return
+      }
+      if (state.pointers.size === 2 && state.startVb && state.startDist > 0) {
+        const pts = [...state.pointers.values()]
+        const dx = pts[0].x - pts[1].x
+        const dy = pts[0].y - pts[1].y
+        const dist = Math.hypot(dx, dy)
+        if (!dist) return
+        const factor = state.startDist / dist
+        const cx = (pts[0].x + pts[1].x) / 2
+        const cy = (pts[0].y + pts[1].y) / 2
+        const px = curVb[0] + (cx - rect.left) * (curVb[2] / rect.width)
+        const py = curVb[1] + (cy - rect.top) * (curVb[3] / rect.height)
+        setCurVb(zoomAtPoint(state.startVb, factor, px, py))
+      }
+    }
+
+    const onPointerUpOrCancel = e => {
+      // Release PointerCapture to avoid event capture anomalies
+      if (svg.hasPointerCapture && svg.hasPointerCapture(e.pointerId)) {
+        svg.releasePointerCapture(e.pointerId)
+      }
+      state.pointers.delete(e.pointerId)
+      if (state.pointers.size === 0) {
+        state.startVb = null
+        state.startDist = 0
+      } else if (state.pointers.size === 1) {
+        const p = state.pointers.values().next().value
+        state.lastPointerX = p.x
+        state.lastPointerY = p.y
+      }
+    }
+
+    const onWheel = e => {
+      // Prevent event bubbling from triggering external scroll
+      e.preventDefault()
+      e.stopPropagation()
+      // Normalize deltaY across deltaMode (Chrome uses pixels, Safari uses lines)
+      let delta = e.deltaY
+      if (e.deltaMode === 1) delta *= 16
+      else if (e.deltaMode === 2) delta *= 400
+
+      // Continuous zoom factor: smoother than fixed 1.1/0.9 steps
+      const zoomFactor = Math.pow(1.001, delta)
+
+      const curVb = wrap.__mermaidCurViewBox
+      const rect = getRect()
+      const px = curVb[0] + (e.clientX - rect.left) * (curVb[2] / rect.width)
+      const py = curVb[1] + (e.clientY - rect.top) * (curVb[3] / rect.height)
+      setCurVb(zoomAtPoint(curVb, zoomFactor, px, py))
+    }
+
+    const onDblClick = () => {
+      const init = wrap.__mermaidInitViewBox
+      if (init) setCurVb(init)
+    }
+
+    svg.addEventListener('pointerdown', onPointerDown, { signal: ac.signal })
+    svg.addEventListener('pointermove', onPointerMove, { signal: ac.signal })
+    svg.addEventListener('pointerup', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('pointercancel', onPointerUpOrCancel, { signal: ac.signal })
+    svg.addEventListener('wheel', onWheel, { passive: false, signal: ac.signal })
+    svg.addEventListener('dblclick', onDblClick, { signal: ac.signal })
+  }
+
+  const runMermaid = ele => {
+    window.loadMermaid = true
+    const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default'
+    ele.forEach((item, index) => {
+      const mermaidSrc = item.firstElementChild
+      // Clean up event listeners and stale content before re-rendering
+      if (item.__mermaidAbortController) {
+        item.__mermaidAbortController.abort()
+      }
+      const oldSvg = item.querySelector('svg')
+      if (oldSvg) oldSvg.remove()
+      const oldError = item.querySelector('.mermaid-error')
+      if (oldError) oldError.remove()
+      let config = {}
+      try {
+        config = mermaidSrc.dataset.config ? JSON.parse(mermaidSrc.dataset.config) : {}
+      } catch (e) {
+        console.warn('[mermaid] failed to parse dataset.config:', e)
+      }
+      if (!config.theme) {
+        config.theme = theme
+      }
+      const mermaidThemeConfig = `%%{init: ${JSON.stringify(config)}}%%\n`
+      const mermaidID = `mermaid-${index}`
+      const mermaidDefinition = mermaidThemeConfig + mermaidSrc.textContent
+
+      const renderMermaid = svg => {
+        mermaidSrc.insertAdjacentHTML('afterend', svg)
+        if (true) initMermaidGestures(item)
+        item.__mermaidOriginalSvg = svg
+        if (true) attachMermaidViewerButton(item)
+      }
+
+      const handleError = err => {
+        console.error(`[mermaid] render failed for block #${index}:`, err)
+        const errorEl = document.createElement('div')
+        errorEl.className = 'mermaid-error'
+        errorEl.textContent = `Mermaid render error: ${err.message || err}`
+        mermaidSrc.insertAdjacentElement('afterend', errorEl)
+      }
+
+      try {
+        const renderFn = mermaid.render(mermaidID, mermaidDefinition)
+        // mermaid v9 and v10 compatibility
+        if (typeof renderFn === 'string') {
+          renderMermaid(renderFn)
+        } else {
+          renderFn.then(({ svg }) => renderMermaid(svg)).catch(handleError)
+        }
+      } catch (err) {
+        handleError(err)
+      }
+    })
+  }
+
+  const codeToMermaid = $article => {
+    const codeMermaidEle = $article.querySelectorAll('pre > code.mermaid')
+    if (codeMermaidEle.length === 0) return
+
+    codeMermaidEle.forEach(ele => {
+      const preEle = document.createElement('pre')
+      preEle.className = 'mermaid-src'
+      preEle.hidden = true
+      preEle.textContent = ele.textContent
+      const newEle = document.createElement('div')
+      newEle.className = 'mermaid-wrap'
+      newEle.appendChild(preEle)
+      ele.parentNode.replaceWith(newEle)
+    })
+  }
+
+  const loadMermaid = () => {
+    const $article = document.getElementById('article-container')
+    if (!$article) return
+
+    if (true) codeToMermaid($article)
+    const $mermaid = $article.querySelectorAll('.mermaid-wrap')
+    if ($mermaid.length === 0) return
+
+    const runMermaidFn = () => runMermaid($mermaid)
+    btf.addGlobalFn('themeChange', runMermaidFn, 'mermaid')
+    window.loadMermaid ? runMermaidFn() : btf.getScript('https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js').then(runMermaidFn)
+  }
+
+  btf.addGlobalFn('encrypt', loadMermaid, 'mermaid')
+  window.pjax ? loadMermaid() : document.addEventListener('DOMContentLoaded', loadMermaid)
+})()</script></div><script defer="defer" id="ribbon" src="https://cdn.jsdelivr.net/npm/butterfly-extsrc/dist/canvas-ribbon.min.js" size="150" alpha="0.6" zIndex="-1" mobile="false" data-click="true"></script><script async data-pjax src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
